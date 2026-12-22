@@ -13,7 +13,7 @@ on:
       project_zip_path:
         description: 'Caminho do ZIP do FireAssist'
         required: true
-        default: 'input/appdadosclientes.zip'
+        default: 'input/FireAssist.zip'
 
 permissions:
   contents: write
