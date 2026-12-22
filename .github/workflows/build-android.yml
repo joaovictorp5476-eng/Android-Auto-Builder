@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build FireAssist APK
 
 on:
   push:
@@ -7,10 +7,11 @@ on:
       - 'input/**/*.zip'
       - 'input/*.zip'
       - '.github/workflows/build-android.yml'
+
   workflow_dispatch:
     inputs:
       project_zip_path:
-        description: 'Path to the Android project ZIP in this repository'
+        description: 'Caminho do ZIP do FireAssist'
         required: true
         default: 'input/appdadosclientes.zip'
 
@@ -18,22 +19,22 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: fireassist-apk-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build Android project ZIP
+    name: Build FireAssist
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
-      - name: Check out repository history
+      - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Identify uploaded project ZIP
+      - name: Identify FireAssist ZIP
         id: zip
         shell: bash
         env:
@@ -47,21 +48,17 @@ jobs:
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             ZIP_PATH="$MANUAL_ZIP_PATH"
           else
-            ZIP_PATH="$(git diff --name-only "$EVENT_BEFORE" "$EVENT_SHA" -- input | head -n 1 || true)"
-            if [[ "$ZIP_PATH" != *.zip ]]; then
-              ZIP_PATH="$(git log -1 --format= --name-only -- input | head -n 1 || true)"
-            fi
+            ZIP_PATH="$(git diff --name-only "$EVENT_BEFORE" "$EVENT_SHA" -- input | grep '\.zip$' | head -n 1 || true)"
           fi
 
-          if [[ -z "$ZIP_PATH" || "$ZIP_PATH" != *.zip || ! -f "$ZIP_PATH" ]]; then
-            echo "::error::No project ZIP found. Add a complete Android project ZIP under input/."
+          if [[ -z "$ZIP_PATH" || ! -f "$ZIP_PATH" ]]; then
+            echo "::error::FireAssist ZIP not found."
             exit 1
           fi
 
           echo "path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
-          echo "Selected project: $ZIP_PATH"
 
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -75,111 +72,112 @@ jobs:
       - name: Prepare Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Safely extract and validate Android project
+      - name: Extract FireAssist
         shell: bash
         env:
           ZIP_PATH: ${{ steps.zip.outputs.path }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/android-project"
+
+          mkdir -p "$RUNNER_TEMP/fireassist"
 
           python3 - <<'PY'
           import os, pathlib, stat, zipfile
+
           archive = os.environ["ZIP_PATH"]
-          destination = pathlib.Path(os.environ["RUNNER_TEMP"]) / "android-project"
-          max_total = 2 * 1024 * 1024 * 1024
-          total = 0
-          try:
-              with zipfile.ZipFile(archive) as zf:
-                  for info in zf.infolist():
-                      name = info.filename
-                      path = pathlib.PurePosixPath(name)
-                      if path.is_absolute() or ".." in path.parts:
-                          raise SystemExit(f"Unsafe ZIP entry path: {name}")
-                      mode = info.external_attr >> 16
-                      if stat.S_ISLNK(mode):
-                          raise SystemExit(f"Symlinks are not allowed in project ZIPs: {name}")
-                      total += info.file_size
-                      if total > max_total:
-                          raise SystemExit("ZIP expands beyond the 2 GiB safety limit.")
-                  zf.extractall(destination)
-          except zipfile.BadZipFile:
-              raise SystemExit("Invalid ZIP archive: the uploaded file is not a real ZIP. It may be an HTML page renamed with a .zip extension. Export/download the actual project archive.")
-          print(f"Extracted project to {destination}")
+          destination = pathlib.Path(os.environ["RUNNER_TEMP"]) / "fireassist"
+
+          with zipfile.ZipFile(archive) as zf:
+              total = 0
+              for info in zf.infolist():
+                  path = pathlib.PurePosixPath(info.filename)
+                  mode = info.external_attr >> 16
+
+                  if path.is_absolute() or ".." in path.parts:
+                      raise SystemExit("Unsafe ZIP path")
+
+                  if stat.S_ISLNK(mode):
+                      raise SystemExit("Symlinks not allowed")
+
+                  total += info.file_size
+
+                  if total > 2 * 1024 * 1024 * 1024:
+                      raise SystemExit("ZIP exceeds 2 GB")
+
+              zf.extractall(destination)
+
+          print("FireAssist extracted successfully.")
           PY
 
-          WRAPPER="$(find "$RUNNER_TEMP/android-project" -type f -name gradlew -print -quit)"
+          WRAPPER="$(find "$RUNNER_TEMP/fireassist" -type f -name gradlew -print -quit)"
+
           if [[ -z "$WRAPPER" ]]; then
-            echo "::error::ZIP must contain a complete Gradle project including gradlew and gradle/wrapper/."
+            echo "::error::gradlew not found."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$WRAPPER")"
+
           if [[ ! -f "$PROJECT_DIR/settings.gradle" && ! -f "$PROJECT_DIR/settings.gradle.kts" ]]; then
-            echo "::error::settings.gradle or settings.gradle.kts is missing beside gradlew."
-            exit 1
-          fi
-          if [[ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.properties" ]]; then
-            echo "::error::Gradle wrapper properties are missing."
+            echo "::error::Gradle settings missing."
             exit 1
           fi
 
           chmod +x "$WRAPPER"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Android project root: $PROJECT_DIR"
 
-      - name: Build debug APK
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Build FireAssist APK
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
+
           ./gradlew assembleDebug --stacktrace
 
-      - name: Collect APK files
+      - name: Collect APK
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/apk-output"
+
+          mkdir -p "$RUNNER_TEMP/fireassist-output"
+
           count=0
 
           while IFS= read -r -d '' APK; do
-            relative="${APK#"$PROJECT_DIR"/}"
-            safe_name="$(printf '%s' "$relative" | tr '/' '-')"
-            cp "$APK" "$RUNNER_TEMP/apk-output/$safe_name"
+            cp "$APK" "$RUNNER_TEMP/fireassist-output/FireAssist-$count.apk"
             count=$((count + 1))
-          done < <(find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/debug/*.apk' -print0)
+          done < <(
+            find "$PROJECT_DIR" -type f \
+            -path '*/build/outputs/apk/debug/*.apk' -print0
+          )
 
           if [[ "$count" -eq 0 ]]; then
-            echo "::error::Build completed but no debug APK was found."
+            echo "::error::No APK generated."
             exit 1
           fi
 
-          echo "Collected $count APK file(s):"
-          ls -lh "$RUNNER_TEMP/apk-output"
+          ls -lh "$RUNNER_TEMP/fireassist-output"
 
-      - name: Upload APK artifact
+      - name: Upload FireAssist APK
         uses: actions/upload-artifact@v4
         with:
-          name: android-debug-apk
-          path: ${{ runner.temp }}/apk-output/*.apk
+          name: FireAssist-APK
+          path: ${{ runner.temp }}/fireassist-output/*.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish direct APK download
+      - name: Publish FireAssist Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="android-apk-build-${GITHUB_RUN_ID}"
-          TITLE="Android APK build #${GITHUB_RUN_NUMBER}"
-          NOTES="Debug APK built from commit ${GITHUB_SHA}. This release was generated automatically by Android Auto Builder."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$RUNNER_TEMP"/apk-output/*.apk --clobber
-          else
-            gh release create "$TAG" "$RUNNER_TEMP"/apk-output/*.apk \
-              --target "$GITHUB_SHA" \
-              --title "$TITLE" \
-              --notes "$NOTES"
-          fi
-          echo "Direct APK release ready: $TAG"
+
+          TAG="fireassist-build-${GITHUB_RUN_ID}"
+
+          gh release create "$TAG" \
+            "$RUNNER_TEMP"/fireassist-output/*.apk \
+            --target "$GITHUB_SHA" \
+            --title "FireAssist APK #${GITHUB_RUN_NUMBER}" \
+            --notes "Automatically generated FireAssist debug APK."
