@@ -164,6 +164,23 @@ jobs:
 
           echo "FireAssist root: $PROJECT_DIR"
 
+      - name: Inspect Kotlin compile blockers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for FILE in \\
+            "$PROJECT_DIR/app/src/main/java/com/nova/assist/core/Bridge.kt" \\
+            "$PROJECT_DIR/app/src/main/java/com/nova/assist/core/Engine.kt" \\
+            "$PROJECT_DIR/app/src/main/java/com/nova/assist/core/Mem.kt"; do
+            echo "::group::SOURCE: $FILE"
+            if [[ -f "$FILE" ]]; then
+              nl -ba "$FILE" | sed -n '1,180p'
+            else
+              echo "MISSING"
+            fi
+            echo "::endgroup::"
+          done
+
       - name: Build FireAssist Debug APK
         shell: bash
         run: |
