@@ -12,7 +12,7 @@ on:
       project_zip_path:
         description: 'Path to the Android project ZIP in this repository'
         required: true
-        default: 'input/project.zip'
+        default: 'input/appdadosclientes.zip'
 
 permissions:
   contents: write
